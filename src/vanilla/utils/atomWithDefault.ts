@@ -16,6 +16,7 @@ export function atomWithDefault<Value>(
 ): WritableAtom<Value, [DefaultSetStateAction<Value>], void> {
   const EMPTY = Symbol()
   const overwrittenAtom = atom<Value | typeof EMPTY>(EMPTY)
+  const resetVersionAtom = atom(0)
 
   if (process.env.NODE_ENV !== 'production') {
     overwrittenAtom.debugPrivate = true
@@ -24,6 +25,7 @@ export function atomWithDefault<Value>(
   const anAtom: WritableAtom<Value, [DefaultSetStateAction<Value>], void> =
     atom(
       (get, options) => {
+        get(resetVersionAtom)
         const overwritten = get(overwrittenAtom)
         if (overwritten !== EMPTY) {
           return overwritten
@@ -31,11 +33,16 @@ export function atomWithDefault<Value>(
         return getDefault(get, options)
       },
       (get, set, update) => {
-        const newValue =
+        const resolvedValue =
           typeof update === 'function'
             ? (update as (prev: Value) => Value)(get(anAtom))
             : update
-        set(overwrittenAtom, newValue === RESET ? EMPTY : newValue)
+        if (resolvedValue === RESET) {
+          set(overwrittenAtom, EMPTY)
+          set(resetVersionAtom, (c) => c + 1)
+        } else {
+          set(overwrittenAtom, resolvedValue)
+        }
       },
     )
   return anAtom

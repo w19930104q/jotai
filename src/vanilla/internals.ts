@@ -868,7 +868,6 @@ const BUILDING_BLOCK_readAtomState: ReadAtomState = (
     delete atomState.v
     atomState.e = error
     ++atomState.n
-    atomState.m = storeEpochNumber
     return atomState
   } finally {
     scheduleMountDependencies()
