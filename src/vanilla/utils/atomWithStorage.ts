@@ -220,6 +220,7 @@ export function atomWithStorage<Value>(
   options?: { getOnInit?: boolean },
 ) {
   const getOnInit = options?.getOnInit
+  let writeGeneration = 0
   const baseAtom = atom(
     getOnInit
       ? (storage.getItem(key, initialValue) as Value | Promise<Value>)
@@ -231,7 +232,18 @@ export function atomWithStorage<Value>(
   }
 
   baseAtom.onMount = (setAtom) => {
-    setAtom(storage.getItem(key, initialValue) as Value | Promise<Value>)
+    const generationAtMount = writeGeneration
+    const storedValueOrPromise = storage.getItem(
+      key,
+      initialValue,
+    ) as Value | Promise<Value>
+    if (isPromiseLike(storedValueOrPromise)) {
+      storedValueOrPromise.then((v) => {
+        if (writeGeneration === generationAtMount) setAtom(v)
+      })
+    } else if (writeGeneration === generationAtMount) {
+      setAtom(storedValueOrPromise)
+    }
     return storage.subscribe?.(key, setAtom, initialValue)
   }
 
@@ -246,6 +258,7 @@ export function atomWithStorage<Value>(
               ) => Value | Promise<Value> | typeof RESET
             )(get(baseAtom))
           : update
+      ++writeGeneration
       if (nextValue === RESET) {
         set(baseAtom, initialValue)
         return storage.removeItem(key)
