@@ -727,6 +727,7 @@ const BUILDING_BLOCK_readAtomState: ReadAtomState = (
   const ensureAtomState = buildingBlocks[KEY_ensureAtomState]
   const flushCallbacks = buildingBlocks[KEY_flushCallbacks]
   const readAtomState = buildingBlocks[KEY_readAtomState]
+  const invalidateDependents = buildingBlocks[KEY_invalidateDependents]
   const setAtomStateValueOrPromise =
     buildingBlocks[KEY_setAtomStateValueOrPromise]
   const registerAbortHandler = buildingBlocks[KEY_registerAbortHandler]
@@ -849,8 +850,17 @@ const BUILDING_BLOCK_readAtomState: ReadAtomState = (
         controller?.abort(),
       )
       const settle = () => {
-        if (atomState.v === valueOrPromise) {
-          pruneDependencies()
+        if (atomState.v !== valueOrPromise) {
+          return
+        }
+        pruneDependencies()
+        const prevEpochNumber = atomState.n
+        ++atomState.n
+        changedAtoms.add(atom)
+        invalidateDependents(buildingBlocks, store, atom)
+        storeHooks.c?.(atom)
+        if (prevEpochNumber !== atomState.n) {
+          invalidatedAtoms.set(atom, atomState.n)
         }
         scheduleMountDependencies()
       }
