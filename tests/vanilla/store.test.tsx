@@ -1681,3 +1681,153 @@ it('notifies subscriber of interrupt-derived atom after a synchronous event casc
   expect(store.get(isInterruptedAtom)).toBe(false)
   expect(listener).toHaveBeenCalledTimes(2) // true -> false
 })
+
+describe('atom state recycling', () => {
+  it('should recycle unmounted atom state (clean start on re-subscribe)', () => {
+    const store = createStore()
+    const filterAtom = atom({ status: 'all' })
+
+    // Subscribe, set a custom value, then unsubscribe
+    const unsub1 = store.sub(filterAtom, () => {})
+    store.set(filterAtom, { status: 'active' })
+    expect(store.get(filterAtom)).toEqual({ status: 'active' })
+    unsub1()
+
+    // Re-subscribe: should start from init value, not the old one
+    const values: unknown[] = []
+    const unsub2 = store.sub(filterAtom, () => {
+      values.push(store.get(filterAtom))
+    })
+    expect(store.get(filterAtom)).toEqual({ status: 'all' })
+    unsub2()
+  })
+
+  it('should recycle unmounted derived atom state', () => {
+    const store = createStore()
+    const baseAtom = atom(1)
+    const derivedAtom = atom((get) => get(baseAtom) * 2)
+
+    const unsub1 = store.sub(derivedAtom, () => {})
+    store.set(baseAtom, 5)
+    expect(store.get(derivedAtom)).toBe(10)
+    unsub1()
+
+    // Re-subscribe: derived should re-evaluate from dependency
+    store.set(baseAtom, 3)
+    const unsub2 = store.sub(derivedAtom, () => {})
+    expect(store.get(derivedAtom)).toBe(6)
+    unsub2()
+  })
+
+  it('should preserve state of retained atom across unmount', () => {
+    const store = createStore()
+    const filterAtom = atom({ status: 'all' })
+
+    // Retain the atom
+    store.retain(filterAtom)
+
+    // Subscribe, set a value, then unsubscribe
+    const unsub1 = store.sub(filterAtom, () => {})
+    store.set(filterAtom, { status: 'active' })
+    expect(store.get(filterAtom)).toEqual({ status: 'active' })
+    unsub1()
+
+    // Re-subscribe: should keep the retained value
+    const unsub2 = store.sub(filterAtom, () => {})
+    expect(store.get(filterAtom)).toEqual({ status: 'active' })
+    unsub2()
+
+    // Release and unsubscribe: now it should recycle
+    store.release(filterAtom)
+    const unsub3 = store.sub(filterAtom, () => {})
+    // After release and remount, state recycles on next unmount
+    unsub3()
+    const unsub4 = store.sub(filterAtom, () => {})
+    expect(store.get(filterAtom)).toEqual({ status: 'all' })
+    unsub4()
+  })
+
+  it('should support reference counting for retain/release', () => {
+    const store = createStore()
+    const filterAtom = atom({ status: 'all' })
+
+    store.retain(filterAtom) // count = 1
+    store.retain(filterAtom) // count = 2
+
+    const unsub1 = store.sub(filterAtom, () => {})
+    store.set(filterAtom, { status: 'active' })
+    unsub1()
+
+    // Still retained (count = 2), value persists
+    const unsub2 = store.sub(filterAtom, () => {})
+    expect(store.get(filterAtom)).toEqual({ status: 'active' })
+    unsub2()
+
+    store.release(filterAtom) // count = 1
+
+    const unsub3 = store.sub(filterAtom, () => {})
+    expect(store.get(filterAtom)).toEqual({ status: 'active' })
+    unsub3()
+
+    store.release(filterAtom) // count = 0
+
+    // Now unmount should recycle
+    const unsub4 = store.sub(filterAtom, () => {})
+    unsub4()
+    const unsub5 = store.sub(filterAtom, () => {})
+    expect(store.get(filterAtom)).toEqual({ status: 'all' })
+    unsub5()
+  })
+
+  it('should not interfere between different atom instances', () => {
+    const store = createStore()
+    const customerAFilter = atom({ status: 'all' })
+    const customerBFilter = atom({ status: 'all' })
+
+    // Customer A: set filter, then close drawer (unsubscribe)
+    const unsubA1 = store.sub(customerAFilter, () => {})
+    store.set(customerAFilter, { status: 'active' })
+    unsubA1()
+
+    // Customer B: still has default (different atom instance)
+    const unsubB = store.sub(customerBFilter, () => {})
+    expect(store.get(customerBFilter)).toEqual({ status: 'all' })
+
+    // Customer A re-opens: should be clean
+    const unsubA2 = store.sub(customerAFilter, () => {})
+    expect(store.get(customerAFilter)).toEqual({ status: 'all' })
+
+    unsubA2()
+    unsubB()
+  })
+
+  it('should not recycle atom state while still subscribed', () => {
+    const store = createStore()
+    const filterAtom = atom({ status: 'all' })
+
+    const unsub = store.sub(filterAtom, () => {})
+    store.set(filterAtom, { status: 'active' })
+
+    // Value should persist while subscribed
+    expect(store.get(filterAtom)).toEqual({ status: 'active' })
+
+    unsub()
+  })
+
+  it('should release with no effect when atom was not retained', () => {
+    const store = createStore()
+    const filterAtom = atom({ status: 'all' })
+
+    // Should not throw
+    expect(() => store.release(filterAtom)).not.toThrow()
+
+    // Normal recycling still works
+    const unsub = store.sub(filterAtom, () => {})
+    store.set(filterAtom, { status: 'active' })
+    unsub()
+
+    const unsub2 = store.sub(filterAtom, () => {})
+    expect(store.get(filterAtom)).toEqual({ status: 'all' })
+    unsub2()
+  })
+})

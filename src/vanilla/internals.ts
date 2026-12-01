@@ -206,6 +206,8 @@ type Store = {
     ...args: Args
   ) => Result
   sub: (atom: AnyAtom, listener: () => void) => () => void
+  retain: (atom: AnyAtom) => void
+  release: (atom: AnyAtom) => void
 }
 
 // Building block keys (one-char for bundle size; bundlers inline the consts)
@@ -241,6 +243,8 @@ const KEY_storeSub = 'b'
 const KEY_enhanceBuildingBlocks = 'B'
 // abortable promise support
 const KEY_abortHandlersMap = 'p'
+// retain/recycle support
+const KEY_retainMap = 'Z'
 const KEY_registerAbortHandler = 'H'
 const KEY_abortPromise = 'A'
 // store epoch
@@ -256,6 +260,8 @@ type BuildingBlocks = {
   [KEY_unmountCallbacks]: Callbacks
   [KEY_unreconciledAtoms]: UnreconciledAtoms
   [KEY_storeHooks]: StoreHooks
+  // retain/recycle
+  [KEY_retainMap]: WeakMapLike<AnyAtom, number>
   // atom interceptors
   [KEY_atomRead]: AtomRead
   [KEY_atomWrite]: AtomWrite
@@ -1114,6 +1120,15 @@ const BUILDING_BLOCK_unmountAtom: UnmountAtom = (
     if (!isPending) {
       invalidatedAtoms.delete(atom)
     }
+    // Recycle atom state if not explicitly retained.
+    // This ensures re-subscribing starts from a clean slate (init value).
+    const retainMap = buildingBlocks[KEY_retainMap]
+    if (!retainMap.has(atom)) {
+      const atomStateMap = buildingBlocks[KEY_atomStateMap]
+      if (atomStateMap.has(atom)) {
+        atomStateMap.delete(atom)
+      }
+    }
     storeHooks.u?.(atom)
     return undefined
   }
@@ -1255,6 +1270,23 @@ function buildStore(partialBuildingBlocks?: Partial<BuildingBlocks>): Store {
     sub(atom, listener) {
       return storeSub(buildingBlocks, store, atom, listener)
     },
+    retain(atom) {
+      const retainMap = buildingBlocks[KEY_retainMap]
+      const count = retainMap.get(atom) ?? 0
+      retainMap.set(atom, count + 1)
+    },
+    release(atom) {
+      const retainMap = buildingBlocks[KEY_retainMap]
+      const count = retainMap.get(atom)
+      if (count === undefined) {
+        return
+      }
+      if (count <= 1) {
+        retainMap.delete(atom)
+      } else {
+        retainMap.set(atom, count - 1)
+      }
+    },
   }
 
   const defaultBuildingBlocks: BuildingBlocks = {
@@ -1283,6 +1315,8 @@ function buildStore(partialBuildingBlocks?: Partial<BuildingBlocks>): Store {
     [KEY_mountAtom]: BUILDING_BLOCK_mountAtom,
     [KEY_unmountAtom]: BUILDING_BLOCK_unmountAtom,
     [KEY_setAtomStateValueOrPromise]: BUILDING_BLOCK_setAtomStateValueOrPromise,
+    // retain/recycle
+    [KEY_retainMap]: new WeakMap(),
     // store api
     [KEY_storeGet]: BUILDING_BLOCK_storeGet,
     [KEY_storeSet]: BUILDING_BLOCK_storeSet,
@@ -1344,6 +1378,7 @@ export {
   KEY_storeSub as INTERNAL_KEY_storeSub,
   KEY_enhanceBuildingBlocks as INTERNAL_KEY_enhanceBuildingBlocks,
   KEY_abortHandlersMap as INTERNAL_KEY_abortHandlersMap,
+  KEY_retainMap as INTERNAL_KEY_retainMap,
   KEY_registerAbortHandler as INTERNAL_KEY_registerAbortHandler,
   KEY_abortPromise as INTERNAL_KEY_abortPromise,
   KEY_storeEpochHolder as INTERNAL_KEY_storeEpochHolder,
